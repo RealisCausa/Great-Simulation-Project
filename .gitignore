@@ -1,0 +1,25 @@
+# Simulation outputs
+Outputs/
+*.npz
+*.npy
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+
+# Numba cache
+*.nbc
+*.nbi
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Build files
+build/
+dist/
+
+# Credentials
+.env
