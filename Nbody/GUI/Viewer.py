@@ -10,8 +10,8 @@ from PySide6 import QtCore, QtWidgets as QW
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from Nbody.Visualisation.Renderer import (
-    ParticleRenderer, View_Projections, projection_axes, apply_dark_style, scale,
-    centre_of_mass, reference_p, fit_limit,
+    ParticleRenderer, VIEW_PROJECTIONS, projection_axes, apply_dark_style, scale,
+    centre_of_mass, reference_positions, fit_limit,
 )
 from Nbody.Visualisation.Diagnostics import diagnostic_series, draw_diagnostics
 from .RunPanel import RunPanel
@@ -26,7 +26,7 @@ def load_snapshot(path):
     except ModuleNotFoundError as exc:
         if exc.name not in ('Nbody.Io', 'Nbody.Io.Snapshots'):
             raise
-        from Nbody.Io.Snapshots import SnapshotSeries
+        from Nbody.IO.Snapshots import SnapshotSeries
     return SnapshotSeries.load(path)
 
 
@@ -61,7 +61,8 @@ class SnapshotViewer(QW.QMainWindow):
             c.addItems(items)
             return c
 
-        self.projection = combo(list(View_Projections))
+        self.backend = combo(['Matplotlib (CPU)', 'VisPy (GPU)'])
+        self.projection = combo(list(VIEW_PROJECTIONS))
         self.reference = combo(['Origin', 'Centre of mass', 'Selected particle'])
         self.component = combo(['All particles'])
         self.colour = combo(['Uniform'])
@@ -99,7 +100,7 @@ class SnapshotViewer(QW.QMainWindow):
         self.fps.valueChanged.connect(self.update_timer)
 
         form = QW.QFormLayout()
-        for name, widget in [('Projection', self.projection), ('Reference', self.reference),
+        for name, widget in [('Renderer', self.backend), ('Projection', self.projection), ('Reference', self.reference),
                              ('Population', self.component), ('Colour by', self.colour),
                              ('Density neighbours', self.density_k), ('Colour map', self.cmap), ('Length unit', self.length),
                              ('Time unit', self.time_unit), ('View half-width', self.limit),
@@ -119,12 +120,27 @@ class SnapshotViewer(QW.QMainWindow):
 
         self.fig = Figure(layout='constrained')
         self.canvas = FigureCanvasQTAgg(self.fig)
+        self.gpu_canvas = None
+        self.gpu_legend = None
         self.ax = self.fig.add_subplot()
         self.ax.set_title('No simulation loaded')
         view = QW.QWidget()
         view_layout = QW.QVBoxLayout(view)
-        view_layout.addWidget(NavigationToolbar2QT(self.canvas, self))
-        view_layout.addWidget(self.canvas)
+        self.view_stack = QW.QStackedWidget()
+        mpl_view = QW.QWidget()
+        mpl_layout = QW.QVBoxLayout(mpl_view)
+        mpl_layout.setContentsMargins(0, 0, 0, 0)
+        mpl_layout.addWidget(NavigationToolbar2QT(self.canvas, self))
+        mpl_layout.addWidget(self.canvas)
+        self.view_stack.addWidget(mpl_view)
+        self.gpu_view = QW.QWidget()
+        self.gpu_layout = QW.QVBoxLayout(self.gpu_view)
+        self.gpu_layout.setContentsMargins(0, 0, 0, 0)
+        self.gpu_note = QW.QLabel('GPU: drag to pan/rotate; scroll to zoom. Long trails may be sampled.')
+        self.gpu_note.setWordWrap(True)
+        self.gpu_layout.addWidget(self.gpu_note)
+        self.view_stack.addWidget(self.gpu_view)
+        view_layout.addWidget(self.view_stack)
 
         self.diagnostic = QW.QListWidget()
         self.diagnostic.setSelectionMode(QW.QAbstractItemView.SelectionMode.NoSelection)
@@ -212,6 +228,7 @@ class SnapshotViewer(QW.QMainWindow):
         split.setStretchFactor(1, 1)
         self.setCentralWidget(split)
 
+        self.backend.currentIndexChanged.connect(self.rebuild_view)
         for w in (self.projection, self.reference, self.component, self.length):
             w.currentIndexChanged.connect(self.fit_view)
         for w in (self.colour, self.cmap):
@@ -264,6 +281,7 @@ class SnapshotViewer(QW.QMainWindow):
                     QtCore.QTimer.singleShot(0, self.close)
             return
         self.stop()
+        self.dispose_gpu()
         super().closeEvent(event)
 
     def open_file(self):
@@ -357,7 +375,7 @@ class SnapshotViewer(QW.QMainWindow):
     def fit_view(self, *_):
         if not self.ready:
             return
-        origin = reference_p(self.data, self.reference_id(), self.com)
+        origin = reference_positions(self.data, self.reference_id(), self.com)
         L, _ = scale(self.data, 'length', self.length.currentText())
         width = fit_limit(self.data, self.selection(), origin,
                           projection_axes(self.projection.currentText()), L, robust=True)
@@ -366,14 +384,48 @@ class SnapshotViewer(QW.QMainWindow):
         self.rebuild_view()
         self.rebuild_diagnostic()
 
+    def dispose_gpu(self):
+        if self.gpu_canvas is not None:
+            native = self.gpu_canvas.native
+            self.gpu_layout.removeWidget(native)
+            self.gpu_canvas.close()
+            native.deleteLater()
+            self.gpu_canvas = None
+        if self.gpu_legend is not None:
+            self.gpu_layout.removeWidget(self.gpu_legend)
+            self.gpu_legend.deleteLater()
+            self.gpu_legend = None
+
+    def draw_gpu_legend(self):
+        renderer = self.renderer
+        if renderer.norm is None:
+            return
+        from matplotlib.cm import ScalarMappable
+        fig = Figure(figsize=(6, .9), layout='constrained')
+        cax = fig.add_subplot(111)
+        mappable = ScalarMappable(norm=renderer.norm, cmap=renderer.cmap)
+        cb = fig.colorbar(mappable, cax=cax, orientation='horizontal', label=renderer.colour_label)
+        if renderer.mode == 'Component':
+            cb.set_ticks(np.arange(len(renderer.categories)), labels=renderer.categories)
+        self.gpu_legend = FigureCanvasQTAgg(fig)
+        self.gpu_legend.setFixedHeight(85)
+        self.gpu_layout.addWidget(self.gpu_legend)
+        self.gpu_legend.draw_idle()
+
+    def redraw_view(self):
+        if self.backend.currentIndex() == 0:
+            self.canvas.draw_idle()
+        elif self.gpu_canvas is not None:
+            self.gpu_canvas.update()
+
     def rebuild_view(self, *_):
         if not self.ready:
             return
         self.density_k.setEnabled(self.colour.currentText() == 'Density')
+        gpu = self.backend.currentIndex() == 1
+        self.dispose_gpu()
         try:
-            self.renderer = ParticleRenderer(
-                self.data, self.fig,
-                projection=self.projection.currentText(),
+            args = dict(projection=self.projection.currentText(),
                 reference=self.reference_id(), com=self.com,
                 indices=self.selection(), colour_by=self.colour.currentText(),
                 cmap=self.cmap.currentText(), length_unit=self.length.currentText(),
@@ -381,23 +433,42 @@ class SnapshotViewer(QW.QMainWindow):
                 particle_size=self.size.value(), trails=self.trail_selection(),
                 trail_length=self.trail_length.value(), frame=self.slider.value(),
                 density_k=self.density_k.value())
-        except ValueError as exc:
+            if gpu:
+                import vispy
+                vispy.use(app='pyside6')
+                from vispy import scene
+                from Nbody.Visualisation.VisPyRenderer import VisPyRenderer
+                self.gpu_canvas = scene.SceneCanvas(show=False, bgcolor='#181818', keys=None)
+                self.gpu_layout.addWidget(self.gpu_canvas.native, 1)
+                self.renderer = VisPyRenderer(self.data, self.gpu_canvas, **args)
+                self.draw_gpu_legend()
+                self.view_stack.setCurrentIndex(1)
+                self.gpu_canvas.native.show()
+            else:
+                self.renderer = ParticleRenderer(self.data, self.fig, **args)
+                self.view_stack.setCurrentIndex(0)
+        except Exception as exc:
             self.stop()
-            QW.QMessageBox.warning(self, 'Cannot render view', str(exc))
-            if self.colour.currentText() != 'Uniform':
-                self.colour.setCurrentText('Uniform')
+            if gpu:
+                self.dispose_gpu()
+                QW.QMessageBox.warning(self, 'GPU renderer unavailable', f'{exc}\nReturning to Matplotlib.')
+                self.backend.setCurrentIndex(0)
+            else:
+                QW.QMessageBox.warning(self, 'Cannot render view', str(exc))
+                if self.colour.currentText() != 'Uniform':
+                    self.colour.setCurrentText('Uniform')
             return
         self.render_frame(force=True)
 
     def apply_limits(self, *_):
         if self.ready and hasattr(self, 'renderer'):
             self.renderer.set_limit(self.limit.value())
-            self.canvas.draw_idle()
+            self.redraw_view()
 
     def change_size(self, *_):
         if self.ready and hasattr(self, 'renderer'):
             self.renderer.set_size(self.size.value())
-            self.canvas.draw_idle()
+            self.redraw_view()
 
     def change_particle(self, *_):
         if self.ready:
@@ -425,7 +496,7 @@ class SnapshotViewer(QW.QMainWindow):
         self.frame_label.setText(f'{f + 1}/{self.data.N_frames} | {t:.5g} {self.renderer.T_unit}')
         if self.tabs.currentIndex() == 0 or force:
             self.renderer.render(f)
-            self.canvas.draw_idle()
+            self.redraw_view()
         if self.cursor is not None:
             self.cursor.set_xdata([t, t])
             if self.tabs.currentIndex() == 1 or force:

@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Astrophysical N-body simulation, General purpose (trying to anyway)"
 requires-python = ">=3.11"
 
-dependencies = ["numpy", "matplotlib", "scipy", "astropy", "numba"]
+dependencies = ["numpy", "matplotlib", "scipy", "astropy", "numba", "vispy"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ipykernel", "pandas"]
