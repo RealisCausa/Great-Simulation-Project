@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 
 from matplotlib.animation import FuncAnimation
 
-from Nbody.Visualisation.Renderer import (ParticleRenderer, reference_p, scale as _display_scale, Dark_Style, View_Projections)
+from Nbody.Visualisation.Renderer import (ParticleRenderer, reference_positions, scale as _display_scale, Dark_Style, View_Projections)
 
 def animate(
     data,

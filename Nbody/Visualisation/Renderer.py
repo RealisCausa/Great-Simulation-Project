@@ -7,9 +7,9 @@ from mpl_toolkits.mplot3d.art3d import Line3DCollection
 
 from Nbody.Diagnostics.Density import local_density
 
-PROJECTIONS = {'XY': (0, 1), 'XZ': (0, 2), 'YZ': (1, 2), '3D': (0, 1, 2)}
-VIEW_PROJECTIONS = {
-    **{name: (name,) for name in PROJECTIONS},
+Projections = {'XY': (0, 1), 'XZ': (0, 2), 'YZ': (1, 2), '3D': (0, 1, 2)}
+View_Projections = {
+    **{name: (name,) for name in Projections},
     'XY + XZ': ('XY', 'XZ'),
     'XY + YZ': ('XY', 'YZ'),
     'XY + XZ + YZ': ('XY', 'XZ', 'YZ'),
@@ -18,11 +18,11 @@ VIEW_PROJECTIONS = {
 
 def projection_axes(projection):
     """All coordinates covered by the requested view, for common limits."""
-    return tuple(sorted({axis for name in VIEW_PROJECTIONS[projection.upper()]
-                         for axis in PROJECTIONS[name]}))
+    return tuple(sorted({axis for name in View_Projections[projection.upper()]
+                         for axis in Projections[name]}))
 
 
-DARK_STYLE = {'figure.facecolor': '#181818', 'axes.facecolor': '#181818',
+Dark_Style = {'figure.facecolor': '#181818', 'axes.facecolor': '#181818',
               'savefig.facecolor': '#181818', 'grid.alpha': .2}
 
 def apply_dark_style():
@@ -68,8 +68,8 @@ class ParticleDisplayData:
         self.data = data
         if data.N_frames < 1 or data.N < 1:
             raise ValueError('Empty snapshot series')
-        self.planes = VIEW_PROJECTIONS[projection.upper()]
-        self.axes = PROJECTIONS[self.planes[0]]  # primary view (compatibility)
+        self.planes = View_Projections[projection.upper()]
+        self.axes = Projections[self.planes[0]]  # primary view (compatibility)
         self.is_3d = self.planes == ('3D',)
         self.density_k = density_k
         self._density_cache = None
@@ -210,7 +210,7 @@ class ParticleRenderer(ParticleDisplayData):
         if values is not None:
             kwargs.update(c=values, cmap=cmap, norm=norm)
         for j, plane in enumerate(self.planes):
-            axes = PROJECTIONS[plane]
+            axes = Projections[plane]
             ax = fig.add_subplot(1, len(self.planes), j + 1,
                                  projection='3d' if plane == '3D' else None)
             if plane == '3D':
