@@ -47,9 +47,15 @@ def simulation_fingerprint(data):
 def _json_default(obj):
 
     if isinstance(obj, np.ndarray):
+
+        if obj.dtype.kind == "f":
+
+            return np.where(np.isnan(obj), None, obj).tolist()
+
         return obj.tolist()
 
     if isinstance(obj, np.generic):
+
         return obj.item()
 
     raise TypeError(f"Cannot serialise {type(obj)}")
@@ -66,6 +72,12 @@ def _restore_history(history):
 
                 if isinstance(value, list):
                     info[key] = np.asarray(value)
+
+                    if array.dtype.kind == "O":
+
+                        array = array.astype(float)
+
+                    info[key] = array
                 
                 elif key == "host_fractions":
 
@@ -159,7 +171,11 @@ def save_cluster_analysis(path, data, analysis, options=None):
 
         "cores": analysis["cores"],
 
-        "core_history": analysis["core_history"]
+        "core_history": analysis["core_history"],
+
+        "mass_segregation": analysis.get("mass_segregation"),
+
+        "radial_profiles": analysis.get("radial_profiles")
     }
 
     encoded = json.dumps(metadata, default=_json_default, allow_nan=False, separators=(",", ":"))
@@ -206,6 +222,26 @@ def load_cluster_analysis(path, data=None):
 
             if expected != actual:
                 raise ValueError("Analysis belongs to a different simulation")
+
+        segregation = metadata.get("mass_segregation")
+
+        if segregation is not None:
+
+            segregation["frames"] = np.asarray(segregation["frames"], dtype=np.int64)
+
+            segregation["history"] = _restore_history(segregation["history"])
+
+            analysis["mass_segregation"] = segregation
+        
+        profiles = metadata.get("radial_profiles")
+
+        if profiles is not None:
+
+            profiles["frames"] = np.asarray(profiles["frames"], dtype=np.int64)
+
+            profiles["history"] = _restore_history(profiles["history"])
+
+            analysis["radial_profiles"] = profiles
 
         return analysis
 

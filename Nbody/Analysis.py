@@ -1,9 +1,14 @@
+import numpy as np
+
 from Nbody.Diagnostics.Cluster_Tracking import track_cluster_history, cluster_series
 
 from Nbody.Diagnostics.Core_Tracking import track_core_history
 
 from Nbody.Io.Analysis import save_cluster_analysis, load_cluster_analysis
 
+from Nbody.Diagnostics.Mass_Segregation import mass_segregation_ratio, mass_population_properties
+
+from Nbody.Diagnostics.Radial_Profiles import radial_density_profile, radial_velocity_profile
 
 def analyse_clusters(
     data,
@@ -86,3 +91,253 @@ def analyse_clusters(
             "core_theta": core_theta}
     }
 
+def analyse_mass_segregation(
+    data, 
+    analysis, mass_edges, 
+    cluster_ids=None,
+    fractions=(0.1, 0.5, 0.9),
+    top_counts=(10, 20, 50, 100),
+    n_random=50,
+    min_particles=5,
+    frame_stride=1,
+    seed=1):
+
+    frames = analysis["frames"]
+    membership = analysis["membership"]
+
+    if (not isinstance(frame_stride, (int, np.integer)) or frame_stride < 1):
+        raise ValueError("Invalid frame stride")
+
+    selected = (
+        None if cluster_ids is None
+        else set(np.atleast_1d(cluster_ids))
+    )
+
+    rng = np.random.default_rng(seed)
+
+    indices = np.arange(
+        0,
+        len(frames),
+        frame_stride
+    )
+
+    if indices[-1] != len(frames) - 1:
+
+        indices = np.append(indices, len(frames) - 1)
+
+    history = []
+
+    for k in indices:
+
+        frame = frames[k]
+
+        labels = membership[k]
+
+        properties = {}
+
+        for cid in np.unique(labels[labels >= 0]):
+
+            if selected is not None and cid not in selected:
+
+                continue
+
+            ids = np.flatnonzero(labels == cid)
+
+            r = data.r[frame, ids]
+
+            m = data.m[ids]
+
+            v = (None if data.v is None else data.v[frame, ids])
+
+            population = mass_population_properties(
+
+                r,
+                m,
+
+                mass_edges=mass_edges,
+
+                v=v,
+
+                fractions=fractions,
+
+                min_particles=min_particles
+
+            )
+
+            segregation = mass_segregation_ratio(
+
+                r,
+                m,
+
+                top_counts=top_counts,
+
+                n_random=n_random,
+
+                seed=rng
+
+            )
+
+            properties[int(cid)] = {
+
+                **population,
+
+                **segregation
+
+            }
+
+        history.append({
+
+            "frame": int(frame),
+
+            "time": data.time[frame],
+
+            "properties": properties
+
+        })
+
+    return {
+
+        "frames": frames[indices],
+
+        "history": history,
+
+        "options": {
+
+            "mass_edges": mass_edges,
+
+            "cluster_ids": cluster_ids,
+
+            "fractions": fractions,
+
+            "top_counts": top_counts,
+
+            "n_random": n_random,
+
+            "min_particles": min_particles,
+
+            "frame_stride": frame_stride,
+
+            "seed": seed
+
+        }
+
+    }
+
+
+def analyse_radial_profiles(data, analysis, radial_edges, cluster_ids=None, frame_stride=1, velocities=True, weighting="mass", min_particles=5):
+
+    frames = np.asarray(analysis["frames"])
+    membership = np.asarray(analysis["membership"])
+
+    if (
+        len(frames) == 0
+        or np.any(frames < 0)
+        or np.any(frames >= data.N_frames)
+        or membership.shape != (len(frames), data.N)
+    ):
+
+        raise ValueError("Cluster analysis is incompatible with simulation")
+
+    if (not isinstance(frame_stride, (int, np.integer)) or frame_stride < 1):
+
+        raise ValueError("Invalid frame stride")
+
+    if velocities and data.v is None:
+        raise ValueError("Velocity profiles requie saved velocities")
+
+    selected = (None if cluster_ids is None else set(np.atleast_1d(cluster_ids)))
+
+    indices = np.arange(
+        0,
+        len(frames),
+        frame_stride
+    )
+
+    if indices[-1] != len(frames) - 1:
+
+        indices = np.append(indices, len(frames) - 1)
+
+    history = []
+
+    for k in indices:
+
+        frame = frames[k]
+
+        labels = membership[k]
+
+        properties = {}
+
+        for cid in np.unique(labels[labels >= 0]):
+
+            if selected is not None and cid not in selected:
+
+                continue
+
+            ids = np.flatnonzero(labels == cid)
+
+            if data.m[ids].sum() <= 0:
+
+                continue
+
+            r = data.r[frame, ids]
+
+            m = data.m[ids]
+
+            p = radial_density_profile(r, m, radial_edges=radial_edges)
+
+            if velocities:
+
+                p.update(
+
+                    radial_velocity_profile(
+
+                        r,
+
+                        data.v[frame, ids],
+
+                        m,
+
+                        radial_edges=radial_edges,
+
+                        center=p["center"],
+
+                        weighting=weighting,
+
+                        min_particles=min_particles
+
+                    )
+                )
+
+            properties[int(cid)] = p
+
+        history.append({
+
+            "frame": int(frame),
+
+            "time": data.time[frame],
+
+            "properties": properties
+
+        })
+
+    return {
+
+        "frames": frames[indices],
+
+        "history": history,
+
+        "options": {
+
+            "radial_edges": np.asarray(radial_edges),
+
+            "cluster_ids": cluster_ids,
+
+            "frame_stride": frame_stride,
+
+            "velocities": velocities,
+
+            "weighting": weighting,
+
+            "min_particles": min_particles
+
+        }}

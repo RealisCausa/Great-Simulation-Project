@@ -1,1 +1,1 @@
-from .Analysis_Plots import plot_cluster_history, plot_cluster_trajectories, plot_core_separation
+from .Analysis_Plots import plot_cluster_history, plot_cluster_trajectories, plot_core_separation, plot_mass_segregation, plot_mass_segregation_history, plot_radial_profiles
